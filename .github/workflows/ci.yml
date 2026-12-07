@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Weekly on main too, so new advisories (cargo deny) and stable-toolchain lints break main, not
+  # the next unrelated PR.
+  schedule:
+    - cron: "0 6 * * 1"
 
 # CI needs no write access: it only reads the repository. (PR runs from forks get a read-only
 # token and no secrets regardless.)
@@ -32,15 +36,23 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy -p pushharbor-worker --target wasm32-unknown-unknown -- -D warnings
       - run: python3 scripts/check-logging.py
-      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
-        with:
-          tool: cargo-deny@0.20.2
-      - run: cargo deny check
       - run: cargo test --workspace
       - run: cargo test -p pushharbor-core --target wasm32-wasip1
         env:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: node --no-warnings ${{ github.workspace }}/scripts/wasi-run.mjs
       - run: cargo build -p pushharbor-core -p pushharbor-worker --target wasm32-unknown-unknown
+
+  # Advisories, bans, licenses and sources (deny.toml); its own job so an advisory reads as such.
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        with:
+          tool: cargo-deny@0.20.2
+      - run: cargo deny check
 
   # The shared conformance suite (crates/conformance) against each hosting configuration.
   conformance:

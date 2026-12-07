@@ -183,7 +183,7 @@ run-native *args:
 ci: lint audit test test-wasm build-wasm
 
 # Bump every published version and the docs' install lines to <version> (e.g. 0.2.1), then check
-# them against the tag. Commit, let CI pass, push the tag v<version> and approve the release.
+# them against the tag. Then commit, merge to main and run `just release-tag <version>`.
 release-prep version:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -204,6 +204,19 @@ release-prep version:
     scripts/check-release-version.sh "v$new"
     echo "Left at $old (review; lockfiles and spec vectors excluded):"
     git grep -n "$o" -- ':!*.lock' ':!*package-lock.json' ':!docs/spec/vectors' ':!plans' || true
+
+# Tag HEAD as v<version> and push the tag, which starts the release workflow; approve its publish
+# jobs in GitHub Actions. Refuses unless the tree is clean, the versions match and HEAD is on main
+# with passing CI (the workflow's preflight checks the same). Needs gh.
+release-tag version:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [ -z "$(git status --porcelain)" ] || { echo "working tree not clean"; exit 1; }
+    scripts/check-release-version.sh "v{{version}}"
+    scripts/check-release-commit.sh HEAD
+    git tag "v{{version}}"
+    git push origin "v{{version}}"
+    echo "Pushed v{{version}}; approve the release: $(gh repo view --json url -q .url)/actions/workflows/release.yml"
 
 # Android library: Kotlin unit tests (spec vectors) and build, plus the native example app.
 # Without examples/android/app/google-services.json a placeholder is used (enough to build, not to receive pushes).

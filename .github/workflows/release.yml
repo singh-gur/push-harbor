@@ -4,9 +4,11 @@ name: Release
 # pushharbor-core and pushharbor-native to crates.io, @pushharbor/expo to npm, and
 # io.github.singh-gur:pushharbor-android to Maven Central. crates.io and npm use trusted
 # publishing (OIDC, no stored tokens); Maven Central has none, so it uses the user token and PGP
-# key stored as `release` environment secrets. Publishing waits for approval in the `release`
-# environment. Versions already on a registry are skipped, so re-running is safe. When all of
-# that succeeded, a draft GitHub release is created for review (github-release).
+# key stored as `release` environment secrets. Nothing is published unless the tagged commit is on
+# main and passed CI (preflight) and every build job succeeded; the publish jobs then wait together
+# for one approval in the `release` environment. Versions already on a registry are skipped, so
+# re-running is safe. When all of that succeeded, the GitHub release is created (github-release).
+# Tag with `just release-tag <version>`, which runs the same checks before pushing the tag.
 # Manual runs only build the image, without pushing it; with `maven_dry_run` they also upload the
 # Android library to Maven Central under a throwaway -dryrun version, wait for validation and
 # drop it again (nothing is published). The `release` environment only accepts `v*` tags, so start
@@ -30,6 +32,22 @@ permissions:
   contents: read
 
 jobs:
+  # The tagged commit must be on main and have passed CI (scripts/check-release-commit.sh).
+  preflight:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/check-release-commit.sh "$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+
   # Unprivileged: build the image (this compiles dependencies) into an OCI archive.
   image:
     runs-on: ubuntu-latest
@@ -70,8 +88,9 @@ jobs:
           if-no-files-found: error
 
   # Pushes the archive built above under each tag; skopeo ships with the runner.
+  # Every publish job needs preflight and all build jobs, so a release is never half published.
   image-publish:
-    needs: image
+    needs: [preflight, image, crates-verify, npm-pack, maven-pack]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     environment: release
@@ -108,7 +127,7 @@ jobs:
       - run: cargo package --locked -p pushharbor-core -p pushharbor-native
 
   crates-publish:
-    needs: crates-verify
+    needs: [preflight, image, crates-verify, npm-pack, maven-pack]
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -157,7 +176,7 @@ jobs:
           if-no-files-found: error
 
   npm-publish:
-    needs: npm-pack
+    needs: [preflight, image, crates-verify, npm-pack, maven-pack]
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -214,8 +233,13 @@ jobs:
   # Signs the bundle with the release key and uploads it through the Central Portal API
   # (central.sonatype.org/publish/publish-portal-api). Only runner tools: gpg, zip, curl, jq.
   maven-publish:
-    needs: maven-pack
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.maven_dry_run
+    needs: [preflight, image, crates-verify, npm-pack, maven-pack]
+    # A dry run builds only the Maven bundle (the other build jobs are skipped or fail the version
+    # check on a throwaway tag), so it needs just preflight and maven-pack.
+    if: >-
+      !cancelled() && needs.preflight.result == 'success' && needs.maven-pack.result == 'success' &&
+      (inputs.maven_dry_run || (needs.image.result == 'success' &&
+      needs.crates-verify.result == 'success' && needs.npm-pack.result == 'success'))
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -284,8 +308,8 @@ jobs:
           done
           echo "still $state after 10 min; see https://central.sonatype.com/publishing/deployments"; exit 1
 
-  # The GitHub release page once everything is published: a draft with install lines and the
-  # commits since the previous release (scripts/release-notes.sh), to review and publish by hand.
+  # The GitHub release page once everything is published: install lines and the commits since the
+  # previous release (scripts/release-notes.sh). Edit it afterwards if the notes need more.
   github-release:
     needs: [image-publish, crates-publish, npm-publish, maven-publish]
     if: startsWith(github.ref, 'refs/tags/v') && !inputs.maven_dry_run
@@ -297,7 +321,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Create a draft release (skipping one that exists)
+      - name: Create the release (skipping one that exists)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -306,5 +330,5 @@ jobs:
             echo "release $GITHUB_REF_NAME already exists"; exit 0
           fi
           scripts/release-notes.sh "$GITHUB_REF_NAME" > notes.md
-          gh release create "$GITHUB_REF_NAME" --verify-tag --draft \
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
             --title "Pushharbor $GITHUB_REF_NAME" --notes-file notes.md
