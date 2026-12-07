@@ -15,7 +15,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && cp target/release/pushharbor-native /pushharbor-native \
     && mkdir /data
 
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:08476c244888bfb425bae1ae4dd7c17f093e972aab8426883d97f3c6f280f7c1
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:46bae1955087b0be4992274c775bbc94896c664fad4a45c0ab0cbbb6d4cf47ea
 COPY --from=build /pushharbor-native /usr/local/bin/pushharbor-native
 # SQLite lives on this volume; owned by the image's non-root user (65532).
 COPY --from=build --chown=65532:65532 /data /data
