@@ -6,7 +6,7 @@
 #          -v ./service-account.json:/run/secrets/fcm.json:ro pushharbor-native
 # Several instances / no persistent disk: -e PUSHHARBOR_DATABASE_URL=postgres://user:pass@host/db
 
-FROM rust:1.99-slim-trixie@sha256:b8e062b1c3a80183df83d9ba187cadd2b5ab84bc78d453dbfeb2fccd5f982247 AS build
+FROM rust:1.100-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS build
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
